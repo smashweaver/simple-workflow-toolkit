@@ -269,7 +269,7 @@ the others can land.
 5. **Missing reassurance.** What would the reader's first question be — "does this change what I
    have?", "what does it cost?", "is it on by default?" — and does the message answer it? If the
    change is opt-in, say so. If it gives something up, say what.
-6. **Bullet legibility.** Read each bullet on its own and check six things:
+6. **Bullet legibility.** Read each bullet on its own and check seven things:
    - **Situation, not mechanism.** Does the bullet describe *what was happening and what it cost*,
      or *how the code works*? A bullet is history, and history is about the world the change happened
      in. "Ran inside the lock every other request needs" is a description of a mutex wearing ordinary
@@ -295,8 +295,14 @@ the others can land.
      up which part of a page was asked for").
    - **Under 30 words.** Longer than that and it is a paragraph that should be split or cut. A bullet
      carrying an argument about *why* usually wants the argument kept and the explanation dropped.
+   - **Spoken English, not compressed spec-speak.** A subject or bullet can pass every jargon and
+     word-count check and still read like a telegram ("mark X built; sync Y", or stacked abstract
+     phrases like "downstream adoption and newly listed tasks stay unexecuted"). Read the whole
+     subject and each bullet aloud as if explaining the change to yourself a month from now when you
+     have forgotten the session. If you would never say that sentence out loud, rewrite it in
+     everyday English.
 
-   **The six sub-checks above are necessary and not sufficient.** A bullet can contain no
+   **The seven sub-checks above are necessary and not sufficient.** A bullet can contain no
    coined terms, invent no name, sit under thirty words, and reach its verb in one clause — and still
    be a description of internals that only its author finds informative. Situation-first is the check
    that catches those.
@@ -567,6 +573,7 @@ change grouping is decided in Step 1, before drafting.
 - [ ] Does the subject avoid project coinage and use the platform's established term when it is more precise, otherwise ordinary English?
 - [ ] For each bullet about a guardrail: does it name the mistake it prevents, rather than the rule's existence?
 - [ ] Does each bullet reach its verb within one clause, and stay under 30 words?
+- [ ] Read the whole subject and each bullet aloud to yourself a month from now: does it sound like everyday spoken English rather than compressed spec-speak or a semicolon-stuffed list?
 - [ ] Does each bullet describe what happened and what it cost, rather than how the code works?
 - [ ] Do the bullets avoid coined terms too, and name absent mechanisms by their real name or in plain words?
 - [ ] Does the subject say what the change **contributes** to this repository, not only what it contains? If the repository exists to prove, evaluate, or demonstrate something, does the subject say what this change shows, verifies, or enables?
