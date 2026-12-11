@@ -193,6 +193,58 @@ class CatalogTests(unittest.TestCase):
         self.assertIn("### openrouter (1)", text)
         self.assertIn("- `openrouter/paid` — high", text)
 
+    def test_distinct_free_models_high_precedence_then_provider(self):
+        self.assertEqual(catalog.distinct_model_key("openrouter/meta/muse-ember-1.1:free"), "muse-ember-1.1")
+        self.assertEqual(catalog.distinct_model_key("opencode/muse-ember-1.1-free"), "muse-ember-1.1")
+        self.assertEqual(
+            catalog.distinct_model_key("nvidia/nvidia/nemotron-3.5-super-vl-120b-a12b"),
+            catalog.distinct_model_key("openrouter/nvidia/nemotron-3.5-super-vl:free"),
+        )
+        self.assertEqual(
+            catalog.distinct_model_key("openrouter/google/gemma-4-26b-a4b-it:free"),
+            "gemma-4-26b-a4b-it",
+        )
+        free_results = {
+            "opencode": [
+                ("opencode/nemotron-3.5-super-vl-free", "none, high, xhigh"),
+                ("opencode/muse-ember-1.1-free", "minimal, high, max"),
+                ("opencode/big-pickle", "none exposed"),
+            ],
+            "nvidia": [("nvidia/nvidia/nemotron-3.5-super-vl-120b-a12b", "none, thinking")],
+            "openrouter": [
+                ("openrouter/nvidia/nemotron-3.5-super-vl:free", "none, thinking"),
+                ("openrouter/meta/muse-ember-1.1:free", "minimal, high, max"),
+            ],
+        }
+        distinct = catalog.distinct_free_models(free_results)
+        self.assertEqual(list(distinct), ["openrouter", "opencode", "nvidia"])
+        # Both muse routes can set high -> provider precedence picks openrouter.
+        self.assertEqual(
+            distinct["openrouter"],
+            [("muse-ember-1.1", "openrouter/meta/muse-ember-1.1:free", "minimal, high, max", [("opencode/muse-ember-1.1-free", "minimal, high, max")])],
+        )
+        # Only the opencode super-vl route can set high -> it wins over provider precedence.
+        self.assertEqual(distinct["nvidia"], [])
+        self.assertEqual(
+            distinct["opencode"][1],
+            (
+                "nemotron-3.5-super-vl",
+                "opencode/nemotron-3.5-super-vl-free",
+                "none, high, xhigh",
+                [
+                    ("openrouter/nvidia/nemotron-3.5-super-vl:free", "none, thinking"),
+                    ("nvidia/nvidia/nemotron-3.5-super-vl-120b-a12b", "none, thinking"),
+                ],
+            ),
+        )
+        text = catalog.render(free_results, {"openai": [], "openrouter": []}, "2026-12-11T08:21:12+08:00")
+        self.assertIn("## Distinct free models", text)
+        self.assertIn("### openrouter (1)", text)
+        self.assertIn(
+            "- `nemotron-3.5-super-vl` — `opencode/nemotron-3.5-super-vl-free` [none, high, xhigh] | also: `openrouter/nvidia/nemotron-3.5-super-vl:free` [none, thinking]; `nvidia/nvidia/nemotron-3.5-super-vl-120b-a12b` [none, thinking]",
+            text,
+        )
+
     def test_default_override_and_no_overwrite(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

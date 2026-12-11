@@ -16,6 +16,12 @@ pricing is excluded. OpenRouter free IDs must end in `:free`; routers and automa
 count as exact free models. OpenAI is listed in the nonfree section without asserted per-token prices.
 Metadata may be stale or inaccurate: verify terms, credits and permission before any call.
 
+The snapshot's free section keeps every qualifying route per provider, followed by a
+`## Distinct free models` view: one row per underlying model (canonical name with provider,
+vendor segment, `:free`/`-free`, and provider-specific Nemotron size annotations removed),
+grouped by winning provider. Winner per model is a route that can be set to `high` first,
+then provider precedence openrouter > opencode > nvidia; losing routes are listed as `also`.
+
 ## Discover and export
 
 When the host exposes structured model discovery, query each provider with all versions included and

@@ -39,6 +39,27 @@ means the catalog reports no reasoning control for that route.
 
 - `openrouter/<model>` — <reasoning levels or "none exposed">
 
+## Distinct free models
+
+One row per underlying model, derived from the free routes above by canonical name (provider
+and vendor segment, `:free`/`-free` suffix, and provider-specific Nemotron size annotations
+`-120b-a12b`/`-30b-a3b` removed). Grouped by winning provider. Winner per model: a route that
+can be set to `high` first, then provider precedence openrouter, opencode, nvidia. Losing
+routes are listed as `also`. Distinct does not establish suitability; keep trial evidence
+separately.
+
+### openrouter (<distinct count>)
+
+- `<distinct-model>` — `<winning-provider/model>` [<reasoning levels or "none exposed">] | also: `<losing-provider/model>` [<levels>]; ...
+
+### opencode (<distinct count>)
+
+- `<distinct-model>` — `<winning-provider/model>` [<reasoning levels or "none exposed">] | also: `<losing-provider/model>` [<levels>]; ...
+
+### nvidia (<distinct count>)
+
+- `<distinct-model>` — `<winning-provider/model>` [<reasoning levels or "none exposed">] | also: `<losing-provider/model>` [<levels>]; ...
+
 ## Nonfree models
 
 Checked: <ISO timestamp with timezone>

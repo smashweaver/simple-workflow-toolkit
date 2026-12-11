@@ -17,7 +17,10 @@ each provider, saved as JSON:
 
 The snapshot lists each active model with the reasoning levels exposed for its
 exact route. Free entries require explicitly zero pricing in every tier;
-nonfree entries require explicit nonzero pricing in at least one tier.
+nonfree entries require explicit nonzero pricing in at least one tier. The
+free section is followed by a distinct-models view: one row per underlying
+model, grouped by winning provider, where a route that can be set to `high`
+takes precedence, then provider precedence openrouter > opencode > nvidia.
 
 Optionally pass ``--check-config <path/to/hypergo.jsonc>`` (and
 ``--strict-config``) to validate configured OpenCode worker/reviewer routes and
@@ -38,6 +41,8 @@ import tempfile
 from pathlib import Path
 
 PROVIDERS = ("opencode", "nvidia", "openrouter")
+# Winner precedence for the distinct-models view, after the can-set-to-`high` rule.
+DISTINCT_PROVIDER_PRECEDENCE = ("openrouter", "opencode", "nvidia")
 NONFREE_PROVIDERS = ("openai", "openrouter")
 ALL_PROVIDERS = PROVIDERS + NONFREE_PROVIDERS
 CLI_PROVIDERS = ("opencode", "nvidia", "openrouter", "openai")
@@ -327,6 +332,60 @@ def collect(document):
     return free_results, nonfree_results, checked_at
 
 
+def distinct_model_key(model_id):
+    """Canonical underlying-model name for grouping the same model across providers.
+
+    Drops the provider prefix, one vendor segment, a trailing ``:free`` or
+    ``-free``, and provider-specific Nemotron size annotations
+    (``-120b-a12b`` / ``-30b-a3b``) that only some providers carry.
+    Size distinctions that are part of both routes (e.g. ``-550b-a55b``,
+    ``-26b-a4b-it`` vs ``-31b-it``) are kept.
+    """
+    _, _, rest = model_id.partition("/")
+    key = rest.rsplit("/", 1)[-1]
+    key = re.sub(r":free$", "", key)
+    key = re.sub(r"-free$", "", key)
+    key = re.sub(r"-(?:120b-a12b|30b-a3b)$", "", key)
+    return key
+
+
+def _can_set_high(level):
+    return "high" in {part.strip() for part in level.split(",")}
+
+
+def distinct_free_models(free_results):
+    """Group free routes by underlying model and pick one winning route per model.
+
+    Winner precedence: a route that can be set to ``high`` first, then provider
+    precedence openrouter > opencode > nvidia. Returns a dict keyed by winning
+    provider (in precedence order); each value is a list of
+    ``(key, winner_id, winner_levels, also_routes)`` sorted by key, where
+    ``also_routes`` are the losing ``(model_id, levels)`` entries in rank order.
+    """
+    groups = {}
+    for entries in free_results.values():
+        for model_id, level in entries:
+            groups.setdefault(distinct_model_key(model_id), []).append((model_id, level))
+
+    def rank(entry):
+        model_id, level = entry
+        provider = model_id.split("/", 1)[0]
+        precedence = (
+            DISTINCT_PROVIDER_PRECEDENCE.index(provider)
+            if provider in DISTINCT_PROVIDER_PRECEDENCE
+            else len(DISTINCT_PROVIDER_PRECEDENCE)
+        )
+        return (0 if _can_set_high(level) else 1, precedence, model_id)
+
+    result = {provider: [] for provider in DISTINCT_PROVIDER_PRECEDENCE}
+    for key in sorted(groups):
+        ordered = sorted(groups[key], key=rank)
+        winner_id, winner_levels = ordered[0]
+        winner_provider = winner_id.split("/", 1)[0]
+        result[winner_provider].append((key, winner_id, winner_levels, ordered[1:]))
+    return result
+
+
 def collect_active_models(document):
     """Return {model_id: set_of_variant_ids} for all active models in a validated export."""
     active = {}
@@ -496,6 +555,28 @@ def render(free_results, nonfree_results, checked_at):
         lines.append("")
         if entries:
             lines += [f"- `{model_id}` — {level}" for model_id, level in entries]
+        else:
+            lines.append("No matching entries in this snapshot.")
+        lines.append("")
+
+    lines += [
+        "## Distinct free models",
+        "",
+        "One row per underlying model, derived from the free routes above by canonical name (provider and vendor segment, `:free`/`-free` suffix, and provider-specific Nemotron size annotations `-120b-a12b`/`-30b-a3b` removed). Grouped by winning provider. Winner per model: a route that can be set to `high` first, then provider precedence openrouter, opencode, nvidia. Losing routes are listed as `also`. Distinct does not establish suitability; keep trial evidence separately.",
+        "",
+    ]
+    distinct = distinct_free_models(free_results)
+    for provider in DISTINCT_PROVIDER_PRECEDENCE:
+        entries = distinct[provider]
+        lines.append(f"### {provider} ({len(entries)})")
+        lines.append("")
+        if entries:
+            for key, winner_id, winner_levels, also_routes in entries:
+                line = f"- `{key}` — `{winner_id}` [{winner_levels}]"
+                if also_routes:
+                    also = "; ".join(f"`{model_id}` [{level}]" for model_id, level in also_routes)
+                    line += f" | also: {also}"
+                lines.append(line)
         else:
             lines.append("No matching entries in this snapshot.")
         lines.append("")
