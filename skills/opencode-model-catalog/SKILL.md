@@ -13,14 +13,17 @@ The bundled `scripts/opencode_model_catalog.py` handles complete structured disc
 `opencode`, `nvidia`, `openrouter`, and `openai`. Its free section includes only active chat models
 with all reported input, output, cache-read, and cache-write price tiers explicitly zero; missing
 pricing is excluded. OpenRouter free IDs must end in `:free`; routers and automatic selectors do not
-count as exact free models. OpenAI is listed in the nonfree section without asserted per-token prices.
+count as exact free models. OpenAI is listed in the paid section without asserted per-token prices.
 Metadata may be stale or inaccurate: verify terms, credits and permission before any call.
 
-The snapshot's free section keeps every qualifying route per provider, followed by a
-`## Distinct free models` view: one row per underlying model (canonical name with provider,
-vendor segment, `:free`/`-free`, and provider-specific Nemotron size annotations removed),
-grouped by winning provider. Winner per model is a route that can be set to `high` first,
-then provider precedence openrouter > opencode > nvidia; losing routes are listed as `also`.
+The snapshot opens with a `## CTO-capable free models` view: distinct winners that can be
+set to `high` or higher, excluding direct NVIDIA routes and scorecard-disqualified models,
+pinned to their highest variant. A `## Distinct free models` view follows it: one row per
+underlying model (canonical name with provider, vendor segment, `:free`/`-free`, and
+provider-specific Nemotron size annotations removed), grouped by winning provider. Winner
+per model is a route that can be set to `high` first, then provider precedence
+openrouter > opencode > nvidia; losing providers are named as `also`. The paid section
+follows, then the raw free section, keeping every qualifying route per provider.
 
 ## Discover and export
 

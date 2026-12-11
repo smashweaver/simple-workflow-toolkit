@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Write an OpenCode model-catalog snapshot (free and nonfree models) from
+"""Write an OpenCode model-catalog snapshot (distinct, paid and free models) from
 complete structured model-discovery pages or live OpenCode CLI discovery.
 
 The export envelope is the pagination result from ``tools.opencode.models`` for
@@ -16,11 +16,14 @@ each provider, saved as JSON:
 ```
 
 The snapshot lists each active model with the reasoning levels exposed for its
-exact route. Free entries require explicitly zero pricing in every tier;
-nonfree entries require explicit nonzero pricing in at least one tier. The
-free section is followed by a distinct-models view: one row per underlying
+exact route. Paid entries require explicit nonzero pricing in at least one tier;
+free entries require explicitly zero pricing in every tier. The CTO-capable
+view comes first: distinct winners that can be set to `high` or higher, minus
+direct NVIDIA routes and scorecard-disqualified models, pinned to their highest
+exposed variant. The distinct-models view follows it: one row per underlying
 model, grouped by winning provider, where a route that can be set to `high`
 takes precedence, then provider precedence openrouter > opencode > nvidia.
+Paid models follow, then the raw free routes.
 
 Optionally pass ``--check-config <path/to/hypergo.jsonc>`` (and
 ``--strict-config``) to validate configured OpenCode worker/reviewer routes and
@@ -40,9 +43,10 @@ import sys
 import tempfile
 from pathlib import Path
 
-PROVIDERS = ("opencode", "nvidia", "openrouter")
-# Winner precedence for the distinct-models view, after the can-set-to-`high` rule.
-DISTINCT_PROVIDER_PRECEDENCE = ("openrouter", "opencode", "nvidia")
+# Free-section provider order, which is also the winner precedence for the
+# distinct-models view (after the can-set-to-`high` rule).
+PROVIDERS = ("openrouter", "opencode", "nvidia")
+DISTINCT_PROVIDER_PRECEDENCE = PROVIDERS
 NONFREE_PROVIDERS = ("openai", "openrouter")
 ALL_PROVIDERS = PROVIDERS + NONFREE_PROVIDERS
 CLI_PROVIDERS = ("opencode", "nvidia", "openrouter", "openai")
@@ -386,6 +390,40 @@ def distinct_free_models(free_results):
     return result
 
 
+# Distinct keys kept out of the CTO-capable view on scorecard evidence:
+# hy4-flash (owner rule: mundane tasks only), tidepool-alpha (researcher
+# timeout), nemotron-3.5-super-vl (visual specialist; failed researcher trial).
+CTO_EXCLUDED_KEYS = frozenset({"hy4-flash", "tidepool-alpha", "nemotron-3.5-super-vl"})
+# Highest-first variant preference for pinning CTO-capable routes.
+CTO_VARIANT_PREFERENCE = ("max", "xhigh", "high")
+
+
+def cto_capable_free_models(distinct_results):
+    """Filter the distinct free models list down to CTO candidates.
+
+    Input is the output of ``distinct_free_models`` — the CTO list is a subset
+    of those winning rows, never a separate selection from the raw routes.
+    Eligible means the winning route can be set to `high` or higher, the winning
+    provider is not direct `nvidia` (owner orchestrator exclusion), and the
+    distinct key is not scorecard-disqualified. Returns a flat list of
+    ``(key, winner_id, pinned_variant, winner_levels)`` in distinct-view order
+    (provider precedence, then key), each pinned to its highest exposed variant.
+    """
+    result = []
+    for provider, entries in distinct_results.items():
+        if provider == "nvidia":
+            continue
+        for key, winner_id, winner_levels, _also in entries:
+            if key in CTO_EXCLUDED_KEYS:
+                continue
+            exposed = {part.strip() for part in winner_levels.split(",")}
+            pinned = next((v for v in CTO_VARIANT_PREFERENCE if v in exposed), None)
+            if pinned is None:
+                continue
+            result.append((key, winner_id, pinned, winner_levels))
+    return result
+
+
 def collect_active_models(document):
     """Return {model_id: set_of_variant_ids} for all active models in a validated export."""
     active = {}
@@ -537,52 +575,47 @@ def render(free_results, nonfree_results, checked_at):
         "",
         f"Checked: {checked_at}",
         "",
-        "Historical catalog snapshot from a live OpenCode model-discovery export, not a live list. Both the free and nonfree sections record what the export reported at check time.",
-        "",
-        "## Free models",
-        "",
-        "Only active chat entries with explicitly zero input, output, cache-read and cache-write pricing in every reported tier are included.",
-        "OpenRouter entries also require an explicit `:free` ID; routers and aliases are excluded.",
-        "Zero catalog prices do not establish account access, usage limits, actual billing, provider identity, privacy, tool capability or task suitability. Verify before an approved call.",
-        "Keep worker trial history separately; an entry here is not a successful trial.",
-        "",
-        "Each entry lists the reasoning levels exposed for that exact route, from the same pull. Pin one with the variant suffix when dispatching (`providerID/modelID#variant`); `none exposed` means the catalog reports no reasoning control for that route.",
+        "Historical catalog snapshot from a live OpenCode model-discovery export, not a live list. The CTO-capable, distinct, paid and free sections record what the export reported at check time.",
         "",
     ]
-    for provider in PROVIDERS:
-        entries = free_results[provider]
-        lines.append(f"### {provider} ({len(entries)})")
-        lines.append("")
-        if entries:
-            lines += [f"- `{model_id}` — {level}" for model_id, level in entries]
-        else:
-            lines.append("No matching entries in this snapshot.")
+
+    distinct = distinct_free_models(free_results)
+    cto_entries = cto_capable_free_models(distinct)
+    if cto_entries:
+        lines += [
+            "## CTO-capable free models",
+            "",
+            "Distinct winners that can be set to `high` or higher, excluding direct NVIDIA routes (owner orchestrator exclusion) and scorecard-disqualified models (HY4 = mundane-only, Tidepool = researcher timeout, Super VL = visual specialist). Each route is pinned to its highest exposed variant. Listing here is a candidate filter, not verification; trial evidence is kept in MODEL_SCORECARD.md.",
+            "",
+        ]
+        for key, winner_id, pinned_variant, winner_levels in cto_entries:
+            lines.append(f"- `{key}` — `{winner_id}#{pinned_variant}` [{winner_levels}]")
         lines.append("")
 
     lines += [
         "## Distinct free models",
         "",
-        "One row per underlying model, derived from the free routes above by canonical name (provider and vendor segment, `:free`/`-free` suffix, and provider-specific Nemotron size annotations `-120b-a12b`/`-30b-a3b` removed). Grouped by winning provider. Winner per model: a route that can be set to `high` first, then provider precedence openrouter, opencode, nvidia. Losing routes are listed as `also`. Distinct does not establish suitability; keep trial evidence separately.",
+        "One row per underlying model, derived from the free routes below by canonical name (provider and vendor segment, `:free`/`-free` suffix, and provider-specific Nemotron size annotations `-120b-a12b`/`-30b-a3b` removed). Grouped by winning provider. Winner per model: a route that can be set to `high` first, then provider precedence openrouter, opencode, nvidia. Losing providers are named as `also`. Distinct does not establish suitability; keep trial evidence separately.",
         "",
     ]
-    distinct = distinct_free_models(free_results)
     for provider in DISTINCT_PROVIDER_PRECEDENCE:
         entries = distinct[provider]
+        if not entries:
+            continue
         lines.append(f"### {provider} ({len(entries)})")
         lines.append("")
-        if entries:
-            for key, winner_id, winner_levels, also_routes in entries:
-                line = f"- `{key}` — `{winner_id}` [{winner_levels}]"
-                if also_routes:
-                    also = "; ".join(f"`{model_id}` [{level}]" for model_id, level in also_routes)
-                    line += f" | also: {also}"
-                lines.append(line)
-        else:
-            lines.append("No matching entries in this snapshot.")
+        for key, winner_id, winner_levels, also_routes in entries:
+            line = f"- `{key}` — `{winner_id}` [{winner_levels}]"
+            if also_routes:
+                present = {model_id.split("/", 1)[0] for model_id, _level in also_routes}
+                also_providers = [p for p in DISTINCT_PROVIDER_PRECEDENCE if p in present]
+                also_providers += sorted(present - set(also_providers))
+                line += f" | also: {'; '.join(also_providers)}"
+            lines.append(line)
         lines.append("")
 
     lines += [
-        "## Nonfree models",
+        "## Paid models",
         "",
         f"Checked: {checked_at}",
         "",
@@ -591,16 +624,37 @@ def render(free_results, nonfree_results, checked_at):
         "OpenAI entries are listed with reasoning levels only because the OpenAI discovery export reports no explicit per-token pricing; no price is asserted for them.",
         "",
         "Each entry lists the reasoning levels exposed for that exact route, from the same pull. Pin one with the variant suffix when dispatching (`providerID/modelID#variant`); `none exposed` means the catalog reports no reasoning control for that route.",
+        "Provider subsections with no matching entries are omitted.",
         "",
     ]
     for provider in NONFREE_PROVIDERS:
         entries = nonfree_results[provider]
+        if not entries:
+            continue
         lines.append(f"### {provider} ({len(entries)})")
         lines.append("")
-        if entries:
-            lines += [f"- `{model_id}` — {level}" for model_id, level in entries]
-        else:
-            lines.append("No matching entries in this snapshot.")
+        lines += [f"- `{model_id}` — {level}" for model_id, level in entries]
+        lines.append("")
+
+    lines += [
+        "## Free models",
+        "",
+        "Only active chat entries with explicitly zero input, output, cache-read and cache-write pricing in every reported tier are included.",
+        "OpenRouter entries also require an explicit `:free` ID; routers and aliases are excluded.",
+        "Zero catalog prices do not establish account access, usage limits, actual billing, provider identity, privacy, tool capability or task suitability. Verify before an approved call.",
+        "Keep worker trial history separately; an entry here is not a successful trial.",
+        "",
+        "Each entry lists the reasoning levels exposed for that exact route, from the same pull. Pin one with the variant suffix when dispatching (`providerID/modelID#variant`); `none exposed` means the catalog reports no reasoning control for that route.",
+        "Provider subsections with no matching entries are omitted.",
+        "",
+    ]
+    for provider in PROVIDERS:
+        entries = free_results[provider]
+        if not entries:
+            continue
+        lines.append(f"### {provider} ({len(entries)})")
+        lines.append("")
+        lines += [f"- `{model_id}` — {level}" for model_id, level in entries]
         lines.append("")
 
     return "\n".join(lines)

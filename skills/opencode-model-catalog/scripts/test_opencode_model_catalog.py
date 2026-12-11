@@ -186,8 +186,15 @@ class CatalogTests(unittest.TestCase):
         self.assertNotIn("## Reliable models", text)
         self.assertIn("## Free models", text)
         self.assertIn("### opencode (1)", text)
+        # Section order: CTO-capable first, then distinct, paid, then raw free routes.
+        self.assertLess(text.index("## CTO-capable free models"), text.index("## Distinct free models"))
+        self.assertLess(text.index("## Distinct free models"), text.index("## Paid models"))
+        self.assertLess(text.index("## Paid models"), text.index("## Free models"))
+        # Free section follows provider precedence: openrouter, opencode, nvidia.
+        free_section = text.split("## Free models", 1)[1]
+        self.assertLess(free_section.index("### openrouter (1)"), free_section.index("### opencode (1)"))
         self.assertIn("- `opencode/good` — low, high", text)
-        self.assertIn("## Nonfree models", text)
+        self.assertIn("## Paid models", text)
         self.assertIn("### openai (1)", text)
         self.assertIn("- `openai/gpt-5` — none, low", text)
         self.assertIn("### openrouter (1)", text)
@@ -241,9 +248,49 @@ class CatalogTests(unittest.TestCase):
         self.assertIn("## Distinct free models", text)
         self.assertIn("### openrouter (1)", text)
         self.assertIn(
-            "- `nemotron-3.5-super-vl` — `opencode/nemotron-3.5-super-vl-free` [none, high, xhigh] | also: `openrouter/nvidia/nemotron-3.5-super-vl:free` [none, thinking]; `nvidia/nvidia/nemotron-3.5-super-vl-120b-a12b` [none, thinking]",
+            "- `nemotron-3.5-super-vl` — `opencode/nemotron-3.5-super-vl-free` [none, high, xhigh] | also: openrouter; nvidia",
             text,
         )
+
+    def test_render_omits_empty_provider_sections(self):
+        free_results = {"opencode": [("opencode/good", "high")], "nvidia": [], "openrouter": []}
+        nonfree_results = {"openai": [], "openrouter": [("openrouter/paid", "high")]}
+        text = catalog.render(free_results, nonfree_results, "2026-12-11T08:54:41+08:00")
+        self.assertIn("### opencode (1)", text)
+        self.assertIn("### openrouter (1)", text)
+        self.assertNotIn("### openai", text)
+        self.assertNotIn("(0)", text)
+        self.assertNotIn("No matching entries", text)
+
+    def test_cto_capable_free_models_filter_and_pinning(self):
+        free_results = {
+            "openrouter": [
+                ("openrouter/meta/muse-ember-1.1:free", "minimal, low, medium, high, xhigh, max"),
+                ("openrouter/nvidia/nemotron-3-ultra-550b-a55b:free", "none, medium, high"),
+                ("openrouter/google/gemma-4-31b-it:free", "none, thinking"),
+            ],
+            "opencode": [
+                ("opencode/deepseek-v4.1-flash-free", "low, high, max"),
+                ("opencode/hy4-flash-free", "none, high"),
+                ("opencode/tidepool-alpha-free", "minimal, low, medium, high, xhigh, max"),
+                ("opencode/nemotron-3.5-super-vl-free", "none, minimal, low, medium, high, xhigh"),
+            ],
+            "nvidia": [("nvidia/moonshotai/kimi-k3.1-pro", "low, high, max")],
+        }
+        entries = catalog.cto_capable_free_models(catalog.distinct_free_models(free_results))
+        self.assertEqual(
+            entries,
+            [
+                ("muse-ember-1.1", "openrouter/meta/muse-ember-1.1:free", "max", "minimal, low, medium, high, xhigh, max"),
+                ("nemotron-3-ultra-550b-a55b", "openrouter/nvidia/nemotron-3-ultra-550b-a55b:free", "high", "none, medium, high"),
+                ("deepseek-v4.1-flash", "opencode/deepseek-v4.1-flash-free", "max", "low, high, max"),
+            ],
+        )
+        text = catalog.render(free_results, {"openai": [], "openrouter": []}, "2026-12-11T09:02:48+08:00")
+        self.assertIn("## CTO-capable free models", text)
+        self.assertIn("- `muse-ember-1.1` — `openrouter/meta/muse-ember-1.1:free#max` [minimal, low, medium, high, xhigh, max]", text)
+        self.assertLess(text.index("## CTO-capable free models"), text.index("## Distinct free models"))
+        self.assertLess(text.index("## Distinct free models"), text.index("## Paid models"))
 
     def test_default_override_and_no_overwrite(self):
         with tempfile.TemporaryDirectory() as directory:
